@@ -3,6 +3,7 @@ import { getSession } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import { BoardReport } from "@/components/board-report";
 import { BoardNumbers } from "@/components/board-numbers";
+import { SaveToDriveButton } from "./save-to-drive-button";
 import type { Report } from "@/lib/reports";
 import type { BoardTotals } from "@/lib/qbo/boardnumbers";
 
@@ -61,6 +62,29 @@ export default async function ReportDetailPage({
     );
   }
 
+  // Prior Drive save (if any) so the link shows on reload. Admin/exec only.
+  let initialSaved: { webViewLink: string; folder: string } | null = null;
+  if (session.role === "admin" || session.role === "exec") {
+    const { data: driveRow } = await supabase
+      .from("report_drive_files")
+      .select("web_view_link")
+      .eq("report_id", report.id)
+      .maybeSingle();
+    if (driveRow?.web_view_link) {
+      const [y] = report.period.split("-");
+      const d = new Date(Date.UTC(Number(y), Number(report.period.split("-")[1]) - 1, 1));
+      const monthFolder = d.toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      initialSaved = {
+        webViewLink: driveRow.web_view_link as string,
+        folder: `Kindred Finance / ${y} / ${monthFolder}`,
+      };
+    }
+  }
+
   return (
     <section className="panel">
       <BoardReport
@@ -79,6 +103,11 @@ export default async function ReportDetailPage({
           </a>
         )}
       </p>
+      {(session.role === "admin" || session.role === "exec") && (
+        <p style={{ marginTop: 10 }}>
+          <SaveToDriveButton reportId={report.id} initialSaved={initialSaved} />
+        </p>
+      )}
     </section>
   );
 }
