@@ -68,6 +68,7 @@ type ConnectionRow = {
   refresh_expires_at: string;
   connected_by: string;
   connected_at: string;
+  updated_at: string;
 };
 
 async function getConnection(): Promise<ConnectionRow | null> {
@@ -100,6 +101,7 @@ export async function storeTokens(args: {
   expiresIn: number;
   refreshExpiresIn: number;
   connectedBy: string;
+  connectedAt?: string; // keep the original connect date on refresh
 }): Promise<void> {
   const admin = createAdminClient();
   const now = Date.now();
@@ -112,7 +114,7 @@ export async function storeTokens(args: {
     access_expires_at: new Date(now + args.expiresIn * 1000).toISOString(),
     refresh_expires_at: new Date(now + args.refreshExpiresIn * 1000).toISOString(),
     connected_by: args.connectedBy,
-    connected_at: new Date(now).toISOString(),
+    connected_at: args.connectedAt ?? new Date(now).toISOString(),
     updated_at: new Date(now).toISOString(),
   });
   if (error) throw new Error(`Failed to store QuickBooks tokens: ${error.message}`);
@@ -130,23 +132,45 @@ export class QboDisconnectedError extends Error {
   }
 }
 
-// Returns a valid access token + realm, refreshing when expired. On an
-// expired refresh token or invalid_grant, the stored connection is removed
-// so the UI prompts for reconnection.
-export async function getAccess(): Promise<{ accessToken: string; realmId: string }> {
-  const row = await getConnection();
-  if (!row) throw new QboDisconnectedError();
+// Refresh is single-flight. Intuit rotates the refresh token, so two requests
+// refreshing with the same token can leave one of them holding a dead token.
+// Inside one server instance, callers share one in-flight promise. Across
+// instances, a compare-and-swap on updated_at picks one refresher and the
+// rest wait for its result.
+let refreshInFlight: Promise<{ accessToken: string; realmId: string }> | null = null;
 
-  const expiresAt = new Date(row.access_expires_at).getTime();
-  if (Date.now() < expiresAt - 60_000) {
-    return { accessToken: decryptToken(row.access_token_enc), realmId: row.realm_id };
+function accessIsFresh(row: ConnectionRow): boolean {
+  return Date.now() < new Date(row.access_expires_at).getTime() - 60_000;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function logAuthEvent(action: string, detail: Record<string, unknown>) {
+  try {
+    const admin = createAdminClient();
+    await admin.from("audit_log").insert({ actor_email: "system", action, detail });
+  } catch {
+    // Logging must never mask the original failure.
   }
+}
 
-  if (Date.now() > new Date(row.refresh_expires_at).getTime()) {
-    await deleteConnection();
-    throw new QboDisconnectedError("QuickBooks session fully expired. Reconnect in Settings.");
-  }
+// Claims the refresh for this caller. Returns the claimed row, or null when
+// another request got there first.
+async function claimRefresh(row: ConnectionRow): Promise<ConnectionRow | null> {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("qbo_connection")
+    .update({ updated_at: new Date().toISOString() })
+    .eq("id", 1)
+    .eq("updated_at", row.updated_at)
+    .select("*")
+    .maybeSingle();
+  return (data as ConnectionRow) ?? null;
+}
 
+async function refreshWithIntuit(
+  row: ConnectionRow
+): Promise<{ accessToken: string; realmId: string }> {
   const doc = await discovery();
   let res: Response | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -164,15 +188,51 @@ export async function getAccess(): Promise<{ accessToken: string; realmId: strin
       cache: "no-store",
     });
     if (res.status < 500) break; // retry only transient server errors
-    await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+    await sleep(500 * (attempt + 1));
   }
 
   if (!res || !res.ok) {
-    if (res && (res.status === 400 || res.status === 401)) {
-      // invalid_grant / revoked: require reconnection.
+    const body = res ? await res.text() : "";
+    const intuitTid = res?.headers.get("intuit_tid") ?? null;
+    let code = "";
+    try {
+      code = (JSON.parse(body) as { error?: string }).error ?? "";
+    } catch {
+      // non-JSON error body
+    }
+
+    if (code === "invalid_grant") {
+      // If someone else rotated the token while we were asking, their result
+      // is the good one. Only a dead token that is still the stored token
+      // means the connection is really gone.
+      const latest = await getConnection();
+      if (latest && latest.refresh_token_enc !== row.refresh_token_enc) {
+        if (accessIsFresh(latest)) {
+          return {
+            accessToken: decryptToken(latest.access_token_enc),
+            realmId: latest.realm_id,
+          };
+        }
+        throw new Error("QuickBooks token refresh collided with another request. Try again.");
+      }
+      await logAuthEvent("qbo.auto_disconnect", {
+        reason: "invalid_grant",
+        status: res!.status,
+        intuit_tid: intuitTid,
+        body: body.slice(0, 500),
+      });
       await deleteConnection();
       throw new QboDisconnectedError();
     }
+
+    // Anything else (bad client credentials, Intuit outage, network) is not
+    // proof the connection is dead, so keep it.
+    await logAuthEvent("qbo.refresh_failed", {
+      status: res?.status ?? "network",
+      error: code,
+      intuit_tid: intuitTid,
+      body: body.slice(0, 500),
+    });
     throw new Error(`QuickBooks token refresh failed (${res?.status ?? "network"})`);
   }
 
@@ -190,9 +250,52 @@ export async function getAccess(): Promise<{ accessToken: string; realmId: strin
     expiresIn: tok.expires_in,
     refreshExpiresIn: tok.x_refresh_token_expires_in,
     connectedBy: row.connected_by,
+    connectedAt: row.connected_at,
   });
 
   return { accessToken: tok.access_token, realmId: row.realm_id };
+}
+
+async function refreshSingleFlight(): Promise<{ accessToken: string; realmId: string }> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const row = await getConnection();
+    if (!row) throw new QboDisconnectedError();
+    if (accessIsFresh(row)) {
+      return { accessToken: decryptToken(row.access_token_enc), realmId: row.realm_id };
+    }
+    if (Date.now() > new Date(row.refresh_expires_at).getTime()) {
+      await logAuthEvent("qbo.auto_disconnect", { reason: "refresh_token_expired" });
+      await deleteConnection();
+      throw new QboDisconnectedError("QuickBooks session fully expired. Reconnect in Settings.");
+    }
+
+    // A claim newer than 10s means another instance is refreshing: wait.
+    const claimAge = Date.now() - new Date(row.updated_at).getTime();
+    if (claimAge >= 10_000) {
+      const claimed = await claimRefresh(row);
+      if (claimed) return refreshWithIntuit(claimed);
+    }
+    await sleep(300);
+  }
+  throw new Error("QuickBooks token refresh timed out. Try again.");
+}
+
+// Returns a valid access token + realm, refreshing when expired. The stored
+// connection is removed only when Intuit confirms the refresh token is dead.
+export async function getAccess(): Promise<{ accessToken: string; realmId: string }> {
+  const row = await getConnection();
+  if (!row) throw new QboDisconnectedError();
+  if (accessIsFresh(row)) {
+    return { accessToken: decryptToken(row.access_token_enc), realmId: row.realm_id };
+  }
+
+  if (!refreshInFlight) {
+    refreshInFlight = refreshSingleFlight().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 export async function revokeAndDisconnect(): Promise<void> {
