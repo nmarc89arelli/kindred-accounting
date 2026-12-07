@@ -67,6 +67,9 @@ export type UncatTxn = {
   suggestionAccountId?: string;
   suggestionAccountName?: string;
   suggestionCount?: number;
+  // Opposite-direction uncat with the same amount in another bank account
+  // within a few days: likely the other half of the same transfer.
+  pairHint?: { txnType: "Purchase" | "Deposit"; id: string; date: string; bankAccount: string };
 };
 
 export type Option = { id: string; name: string };
@@ -157,7 +160,30 @@ export async function listUncats(): Promise<UncatTxn[]> {
   }
 
   rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  attachPairHints(rows);
   return rows;
+}
+
+function attachPairHints(rows: UncatTxn[]) {
+  const dayMs = 86400_000;
+  for (const r of rows) {
+    const t = Date.parse(r.date);
+    const other = rows.find(
+      (o) =>
+        o.txnType !== r.txnType &&
+        o.bankAccount !== r.bankAccount &&
+        Math.abs(o.amount - r.amount) < 0.005 &&
+        Math.abs(Date.parse(o.date) - t) <= 5 * dayMs
+    );
+    if (other) {
+      r.pairHint = {
+        txnType: other.txnType,
+        id: other.id,
+        date: other.date,
+        bankAccount: other.bankAccount,
+      };
+    }
+  }
 }
 
 // Lightweight count for the Home screen (no suggestion queries).
@@ -252,6 +278,16 @@ export async function expenseAccounts(): Promise<Option[]> {
 export async function incomeAccounts(): Promise<Option[]> {
   const accounts = await qboQuery<Account>(
     `select Id, FullyQualifiedName, Classification from Account where Active = true and Classification = 'Revenue' orderby FullyQualifiedName maxresults 1000`
+  );
+  return accounts.map((a) => ({ id: a.Id, name: a.FullyQualifiedName }));
+}
+
+// Bank and credit card accounts. Pointing an uncat line at one of these
+// records the money as moving between Kindred's own accounts (a transfer)
+// instead of income or expense.
+export async function transferAccounts(): Promise<Option[]> {
+  const accounts = await qboQuery<Account>(
+    `select Id, FullyQualifiedName, AccountType from Account where Active = true and AccountType in ('Bank', 'Credit Card') orderby FullyQualifiedName maxresults 200`
   );
   return accounts.map((a) => ({ id: a.Id, name: a.FullyQualifiedName }));
 }

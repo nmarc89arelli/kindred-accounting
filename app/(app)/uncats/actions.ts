@@ -17,6 +17,7 @@ export async function postCategorization(input: {
   payee: string;
   amount: number;
   date: string;
+  isTransfer?: boolean;
 }): Promise<{ error?: string }> {
   const session = await getSession();
   if (!session || (session.role !== "admin" && session.role !== "exec")) {
@@ -38,7 +39,7 @@ export async function postCategorization(input: {
     return { error: (e as Error).message };
   }
 
-  await audit(session.email, "uncat.categorize", {
+  await audit(session.email, input.isTransfer ? "uncat.transfer" : "uncat.categorize", {
     txnType: input.txnType,
     qbo_id: input.id,
     payee: input.payee,

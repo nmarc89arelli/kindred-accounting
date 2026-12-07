@@ -9,11 +9,26 @@ export function UncatRow({
   txn,
   accounts,
   classOptions,
+  transferOptions,
 }: {
   txn: UncatTxn;
   accounts: Option[];
   classOptions: Option[];
+  transferOptions: Option[];
 }) {
+  // Transfers go to one of Kindred's other bank / card accounts, never the
+  // account the transaction is already in.
+  const transferIds = new Set<string>();
+  const options: Option[] = [...accounts];
+  for (const t of transferOptions) {
+    if (t.name === txn.bankAccount) continue;
+    transferIds.add(t.id);
+    options.push({
+      id: t.id,
+      name: `Transfer ${txn.txnType === "Deposit" ? "from" : "to"} ${t.name}`,
+    });
+  }
+
   const [accountId, setAccountId] = useState(txn.suggestionAccountId ?? "");
   const [classId, setClassId] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +41,7 @@ export function UncatRow({
 
   function post() {
     setError(null);
-    const account = accounts.find((a) => a.id === accountId);
+    const account = options.find((a) => a.id === accountId);
     if (!account) {
       setError("Pick a category first.");
       return;
@@ -43,6 +58,7 @@ export function UncatRow({
         payee: txn.payee,
         amount: txn.amount,
         date: txn.date,
+        isTransfer: transferIds.has(account.id),
       });
       if (result.error) setError(result.error);
       else setPosted(true);
@@ -58,7 +74,16 @@ export function UncatRow({
         </td>
         <td style={{ textAlign: "right" }}>{money}</td>
         <td colSpan={showClass ? 2 : 1}>
-          {accounts.find((a) => a.id === accountId)?.name}
+          {options.find((a) => a.id === accountId)?.name}
+          {transferIds.has(accountId) && txn.pairHint && (
+            <>
+              <br />
+              <span className="fine" style={{ color: "var(--danger)" }}>
+                Don&apos;t also post the {pairLabel(txn.pairHint)}. Delete that one
+                in QuickBooks or this transfer will be counted twice.
+              </span>
+            </>
+          )}
         </td>
         <td>
           <span className="pill ok">Posted to QBO</span>
@@ -77,6 +102,14 @@ export function UncatRow({
           {txn.bankAccount}
           {txn.memo && txn.memo !== txn.payee ? ` · ${txn.memo.slice(0, 60)}` : ""}
         </span>
+        {txn.pairHint && (
+          <>
+            <br />
+            <span className="fine" style={{ color: "var(--warn, #b7791f)" }}>
+              Possible transfer: matches the {pairLabel(txn.pairHint)}
+            </span>
+          </>
+        )}
         {txn.suggestionAccountName && (
           <>
             <br />
@@ -90,7 +123,7 @@ export function UncatRow({
       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{money}</td>
       <td>
         <Combobox
-          options={accounts}
+          options={options}
           value={accountId}
           onChange={setAccountId}
           placeholder="Search categories"
@@ -124,6 +157,11 @@ export function UncatRow({
       </td>
     </tr>
   );
+}
+
+function pairLabel(p: NonNullable<UncatTxn["pairHint"]>) {
+  const kind = p.txnType === "Deposit" ? "deposit into" : "withdrawal from";
+  return `${kind} ${p.bankAccount} on ${fmtDate(p.date)}`;
 }
 
 function fmtDate(iso: string) {

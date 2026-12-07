@@ -7,6 +7,7 @@ import {
   expenseAccounts,
   incomeAccounts,
   listUncats,
+  transferAccounts,
   type UncatTxn,
 } from "@/lib/qbo/uncats";
 import { UncatRow } from "./row";
@@ -39,14 +40,16 @@ export default async function UncatsPage() {
   let expenseOpts: { id: string; name: string }[] = [];
   let incomeOpts: { id: string; name: string }[] = [];
   let classOpts: { id: string; name: string }[] = [];
+  let transferOpts: { id: string; name: string }[] = [];
   let loadError: string | null = null;
 
   try {
-    [rows, expenseOpts, incomeOpts, classOpts] = await Promise.all([
+    [rows, expenseOpts, incomeOpts, classOpts, transferOpts] = await Promise.all([
       listUncats(),
       expenseAccounts(),
       incomeAccounts(),
       classes(),
+      transferAccounts(),
     ]);
   } catch (e) {
     loadError =
@@ -91,6 +94,7 @@ export default async function UncatsPage() {
                   txn={r}
                   accounts={r.txnType === "Purchase" ? expenseOpts : depositOpts}
                   classOptions={classOpts}
+                  transferOptions={transferOpts}
                 />
               ))}
             </tbody>
