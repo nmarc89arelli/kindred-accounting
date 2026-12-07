@@ -393,6 +393,7 @@ select:focus-visible {
   box-shadow: 0 8px 24px rgba(4, 37, 28, 0.14);
   max-height: 264px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
 }
 

@@ -65,13 +65,19 @@ export function Combobox({
     function onAway() {
       setOpen(false);
     }
+    // The popup is position: fixed, so it has to close when the page behind
+    // it scrolls. Scrolling the option list itself must not close it.
+    function onScroll(e: Event) {
+      if (popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    }
     document.addEventListener("mousedown", onDown);
     window.addEventListener("resize", onAway);
-    window.addEventListener("scroll", onAway, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("resize", onAway);
-      window.removeEventListener("scroll", onAway, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
 

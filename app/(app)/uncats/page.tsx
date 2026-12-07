@@ -55,6 +55,10 @@ export default async function UncatsPage() {
         : `Couldn't load from QuickBooks: ${(e as Error).message}`;
   }
 
+  // Money in is usually income, but a refund belongs against the expense
+  // account the original purchase hit, so deposits get both lists.
+  const depositOpts = [...incomeOpts, ...expenseOpts];
+
   return (
     <section className="panel">
       <h1>Uncats{rows.length > 0 ? ` · ${rows.length}` : ""}</h1>
@@ -85,7 +89,7 @@ export default async function UncatsPage() {
                 <UncatRow
                   key={`${r.txnType}-${r.id}`}
                   txn={r}
-                  accounts={r.txnType === "Purchase" ? expenseOpts : incomeOpts}
+                  accounts={r.txnType === "Purchase" ? expenseOpts : depositOpts}
                   classOptions={classOpts}
                 />
               ))}
