@@ -6,6 +6,7 @@ import { qboStatus, QboDisconnectedError } from "@/lib/qbo/auth";
 import { expenseAccounts, classes, type Option } from "@/lib/qbo/uncats";
 import { bankAccounts } from "@/lib/qbo/checks";
 import { ReimbursementRow, type Reimbursement } from "./row";
+import { HistoryRow } from "./history-row";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,8 @@ export default async function ReimbursementsPage() {
   let classOpts: Option[] = [];
   let banks: Option[] = [];
   let qboError: string | null = null;
-  if (status.connected && pending.length > 0) {
+  const editableHistory = done.some((r) => r.status === "check_written");
+  if (status.connected && (pending.length > 0 || editableHistory)) {
     try {
       [accounts, classOpts, banks] = await Promise.all([
         expenseAccounts(),
@@ -117,32 +119,14 @@ export default async function ReimbursementsPage() {
               </thead>
               <tbody>
                 {done.map((r) => (
-                  <tr key={r.id} style={{ color: "var(--muted)" }}>
-                    <td>{fmt(r.submitted_at)}</td>
-                    <td>
-                      <span className="desc">{r.name}</span>
-                      <br />
-                      <span className="fine">
-                        {r.description.slice(0, 80)}
-                        {r.category_name ? ` · ${r.category_name}` : ""}
-                        {r.class_name ? ` / ${r.class_name}` : ""}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: "right" }}>
-                      {Number(r.amount).toLocaleString("en-US", {
-                        style: "currency",
-                        currency: "USD",
-                      })}
-                    </td>
-                    <td>{r.check_number ?? "—"}</td>
-                    <td>
-                      {r.status === "check_written" ? (
-                        <span className="pill ok">Check written</span>
-                      ) : (
-                        <span className="pill off">Voided</span>
-                      )}
-                    </td>
-                  </tr>
+                  <HistoryRow
+                    key={r.id}
+                    row={r}
+                    accounts={accounts}
+                    classOptions={classOpts}
+                    banks={banks}
+                    canEdit={status.connected && !qboError}
+                  />
                 ))}
               </tbody>
             </table>
@@ -153,10 +137,3 @@ export default async function ReimbursementsPage() {
   );
 }
 
-function fmt(iso: string) {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "America/New_York",
-  });
-}

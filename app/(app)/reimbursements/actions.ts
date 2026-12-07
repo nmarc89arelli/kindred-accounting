@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/roles";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createReimbursementCheck } from "@/lib/qbo/checks";
+import { createReimbursementCheck, updateReimbursementCheck } from "@/lib/qbo/checks";
 import { QboDisconnectedError } from "@/lib/qbo/auth";
 import { QboApiError } from "@/lib/qbo/api";
 import { audit } from "@/lib/audit";
@@ -127,6 +127,93 @@ export async function voidReimbursement(
     payee: data.name,
     amount: data.amount,
   });
+  revalidatePath("/reimbursements");
+  return {};
+}
+
+export async function editReimbursement(input: {
+  id: string;
+  checkNumber: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  categoryId: string;
+  categoryName: string;
+  classId?: string;
+  className?: string;
+}): Promise<{ error?: string }> {
+  const session = await requireStaff();
+
+  const checkNumber = input.checkNumber.trim();
+  if (!/^\d{1,8}$/.test(checkNumber)) {
+    return { error: "Enter the check number (digits only)." };
+  }
+  if (!input.categoryId) return { error: "Pick a category." };
+  if (!input.bankAccountId) return { error: "Pick the bank account." };
+
+  const admin = createAdminClient();
+  const { data: row, error: readError } = await admin
+    .from("reimbursements")
+    .select("*")
+    .eq("id", input.id)
+    .single();
+  if (readError || !row) return { error: "Submission not found." };
+  if (row.status !== "check_written" || !row.qbo_purchase_id) {
+    return { error: "Only checks recorded in QuickBooks can be edited." };
+  }
+
+  try {
+    await updateReimbursementCheck({
+      qboId: row.qbo_purchase_id,
+      bankAccountId: input.bankAccountId,
+      bankAccountName: input.bankAccountName,
+      checkNumber,
+      categoryId: input.categoryId,
+      categoryName: input.categoryName,
+      classId: input.classId,
+      className: input.className,
+    });
+  } catch (e) {
+    if (e instanceof QboDisconnectedError) return { error: e.message };
+    if (e instanceof QboApiError) {
+      return { error: `QuickBooks rejected the edit (${e.status}). Refresh and retry.` };
+    }
+    return { error: (e as Error).message };
+  }
+
+  const { error: updateError } = await admin
+    .from("reimbursements")
+    .update({
+      check_number: checkNumber,
+      category_name: input.categoryName,
+      class_name: input.className ?? null,
+      bank_account_name: input.bankAccountName,
+    })
+    .eq("id", input.id);
+  if (updateError) {
+    return {
+      error: `QuickBooks was updated, but the app couldn't save the change to its own record: ${updateError.message}.`,
+    };
+  }
+
+  await audit(session.email, "reimbursement.edit", {
+    source_id: row.source_id,
+    payee: row.name,
+    amount: row.amount,
+    qbo_purchase_id: row.qbo_purchase_id,
+    before: {
+      check_number: row.check_number,
+      category: row.category_name,
+      class: row.class_name,
+      bank_account: row.bank_account_name,
+    },
+    after: {
+      check_number: checkNumber,
+      category: input.categoryName,
+      class: input.className ?? null,
+      bank_account: input.bankAccountName,
+    },
+  });
+
   revalidatePath("/reimbursements");
   return {};
 }

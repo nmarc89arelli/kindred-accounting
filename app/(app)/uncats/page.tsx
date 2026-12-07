@@ -10,7 +10,9 @@ import {
   transferAccounts,
   type UncatTxn,
 } from "@/lib/qbo/uncats";
+import { recentPosts, type PostedUncat } from "@/lib/uncat-history";
 import { UncatRow } from "./row";
+import { PostedRow } from "./posted-row";
 
 export const dynamic = "force-dynamic";
 
@@ -41,15 +43,17 @@ export default async function UncatsPage() {
   let incomeOpts: { id: string; name: string }[] = [];
   let classOpts: { id: string; name: string }[] = [];
   let transferOpts: { id: string; name: string }[] = [];
+  let posted: PostedUncat[] = [];
   let loadError: string | null = null;
 
   try {
-    [rows, expenseOpts, incomeOpts, classOpts, transferOpts] = await Promise.all([
+    [rows, expenseOpts, incomeOpts, classOpts, transferOpts, posted] = await Promise.all([
       listUncats(),
       expenseAccounts(),
       incomeAccounts(),
       classes(),
       transferAccounts(),
+      recentPosts(),
     ]);
   } catch (e) {
     loadError =
@@ -100,6 +104,42 @@ export default async function UncatsPage() {
             </tbody>
           </table>
         </div>
+      )}
+      {!loadError && posted.length > 0 && (
+        <>
+          <h2 className="rpt-h" style={{ marginTop: 34 }}>
+            Recently posted
+          </h2>
+          <p className="sub">
+            Last 45 days. Edit changes the category or transfer account and
+            updates the transaction in QuickBooks.
+          </p>
+          <div className="tscroll">
+            <table className="zebra">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Transaction</th>
+                  <th style={{ textAlign: "right" }}>Amount</th>
+                  <th>Category</th>
+                  {classOpts.length > 0 && <th>Class</th>}
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {posted.map((p) => (
+                  <PostedRow
+                    key={`${p.txnType}-${p.id}`}
+                    post={p}
+                    accounts={p.txnType === "Purchase" ? expenseOpts : depositOpts}
+                    classOptions={classOpts}
+                    transferOptions={transferOpts}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </section>
   );

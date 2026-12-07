@@ -1,5 +1,5 @@
 import "server-only";
-import { qboQuery, qboUpdate } from "@/lib/qbo/api";
+import { qboQuery, qboRead, qboUpdate } from "@/lib/qbo/api";
 import type { Option } from "@/lib/qbo/uncats";
 
 type Account = {
@@ -55,4 +55,41 @@ export async function createReimbursementCheck(args: {
 
   const created = (await qboUpdate("Purchase", body)) as { Id: string };
   return created.Id;
+}
+
+// Edits a reimbursement check this app recorded: bank account, check number,
+// and the category / class on its line. Full update with the current
+// SyncToken; every other field is left as QuickBooks has it.
+export async function updateReimbursementCheck(args: {
+  qboId: string;
+  bankAccountId: string;
+  bankAccountName: string;
+  checkNumber: string;
+  categoryId: string;
+  categoryName: string;
+  classId?: string;
+  className?: string;
+}): Promise<void> {
+  type Line = {
+    Id?: string;
+    DetailType: string;
+    AccountBasedExpenseLineDetail?: {
+      AccountRef: { value: string; name?: string };
+      ClassRef?: { value: string; name?: string };
+    };
+  };
+  const p = await qboRead<{ Line: Line[] } & Record<string, unknown>>("Purchase", args.qboId);
+  const lines = p.Line.filter(
+    (l) => l.DetailType === "AccountBasedExpenseLineDetail" && l.AccountBasedExpenseLineDetail
+  );
+  if (lines.length !== 1) {
+    throw new Error("This check has been split or changed in QuickBooks. Edit it there instead.");
+  }
+  const det = lines[0].AccountBasedExpenseLineDetail!;
+  det.AccountRef = { value: args.categoryId, name: args.categoryName };
+  if (args.classId) det.ClassRef = { value: args.classId, name: args.className };
+  else delete det.ClassRef;
+  p.AccountRef = { value: args.bankAccountId, name: args.bankAccountName };
+  p.DocNumber = args.checkNumber;
+  await qboUpdate("Purchase", p);
 }

@@ -301,54 +301,105 @@ export async function classes(): Promise<Option[]> {
 
 // ---- Posting --------------------------------------------------------------
 
-// Rewrites the uncategorized line(s) of a transaction to the chosen account
-// (and class), leaving every other line untouched. Full update with the
-// current SyncToken, per the QBO API contract.
-export async function categorize(args: {
-  txnType: "Purchase" | "Deposit";
-  id: string;
+type Target = {
   accountId: string;
   accountName: string;
   classId?: string;
   className?: string;
-}): Promise<void> {
+};
+
+function setPurchaseLine(l: PurchaseLine, t: Target, clearClass: boolean) {
+  const det = l.AccountBasedExpenseLineDetail!;
+  det.AccountRef = { value: t.accountId, name: t.accountName };
+  if (t.classId) det.ClassRef = { value: t.classId, name: t.className };
+  else if (clearClass) delete det.ClassRef;
+}
+
+function setDepositLine(l: DepositLine, t: Target, clearClass: boolean) {
+  const det = l.DepositLineDetail!;
+  det.AccountRef = { value: t.accountId, name: t.accountName };
+  if (t.classId) det.ClassRef = { value: t.classId, name: t.className };
+  else if (clearClass) delete det.ClassRef;
+}
+
+// Rewrites the uncategorized line(s) of a transaction to the chosen account
+// (and class), leaving every other line untouched. Full update with the
+// current SyncToken, per the QBO API contract. Returns the line ids it
+// changed so a later edit can find them again.
+export async function categorize(
+  args: Target & { txnType: "Purchase" | "Deposit"; id: string }
+): Promise<string[]> {
   const uncats = await uncatAccountIds();
+  const touched: string[] = [];
 
   if (args.txnType === "Purchase") {
     const p = await qboRead<Purchase>("Purchase", args.id);
-    let touched = 0;
     for (const l of p.Line) {
       if (!lineIsUncat(l, uncats)) continue;
-      l.AccountBasedExpenseLineDetail!.AccountRef = {
-        value: args.accountId,
-        name: args.accountName,
-      };
-      if (args.classId) {
-        l.AccountBasedExpenseLineDetail!.ClassRef = {
-          value: args.classId,
-          name: args.className,
-        };
-      }
-      touched += 1;
+      setPurchaseLine(l, args, false);
+      touched.push(l.Id ?? "");
     }
-    if (touched === 0) throw new Error("Transaction is no longer uncategorized.");
+    if (touched.length === 0) throw new Error("Transaction is no longer uncategorized.");
     await qboUpdate("Purchase", p as unknown as Record<string, unknown>);
-    return;
+    return touched;
   }
 
   const d = await qboRead<Deposit>("Deposit", args.id);
-  let touched = 0;
   for (const l of d.Line) {
     if (!depositLineIsUncat(l, uncats)) continue;
-    l.DepositLineDetail!.AccountRef = {
-      value: args.accountId,
-      name: args.accountName,
-    };
-    if (args.classId) {
-      l.DepositLineDetail!.ClassRef = { value: args.classId, name: args.className };
-    }
-    touched += 1;
+    setDepositLine(l, args, false);
+    touched.push(l.Id ?? "");
   }
-  if (touched === 0) throw new Error("Transaction is no longer uncategorized.");
+  if (touched.length === 0) throw new Error("Transaction is no longer uncategorized.");
   await qboUpdate("Deposit", d as unknown as Record<string, unknown>);
+  return touched;
+}
+
+// Changes a transaction this app already posted. Targets the line ids
+// recorded when it was posted; for older posts without them, the lines that
+// still carry the previously posted account.
+export async function recategorize(
+  args: Target & {
+    txnType: "Purchase" | "Deposit";
+    id: string;
+    lineIds?: string[];
+    prevAccountId?: string;
+    prevAccountName?: string;
+  }
+): Promise<string[]> {
+  const matches = (lineId: string | undefined, ref?: Ref) => {
+    if (args.lineIds && args.lineIds.length > 0) return !!lineId && args.lineIds.includes(lineId);
+    if (!ref) return false;
+    if (args.prevAccountId) return ref.value === args.prevAccountId;
+    return !!args.prevAccountName && ref.name === args.prevAccountName;
+  };
+  const touched: string[] = [];
+
+  if (args.txnType === "Purchase") {
+    const p = await qboRead<Purchase>("Purchase", args.id);
+    for (const l of p.Line) {
+      if (l.DetailType !== "AccountBasedExpenseLineDetail" || !l.AccountBasedExpenseLineDetail) continue;
+      if (!matches(l.Id, l.AccountBasedExpenseLineDetail.AccountRef)) continue;
+      setPurchaseLine(l, args, true);
+      touched.push(l.Id ?? "");
+    }
+    if (touched.length === 0) {
+      throw new Error("Couldn't find the posted line. It may have been changed in QuickBooks.");
+    }
+    await qboUpdate("Purchase", p as unknown as Record<string, unknown>);
+    return touched;
+  }
+
+  const d = await qboRead<Deposit>("Deposit", args.id);
+  for (const l of d.Line) {
+    if (l.DetailType !== "DepositLineDetail" || !l.DepositLineDetail?.AccountRef) continue;
+    if (!matches(l.Id, l.DepositLineDetail.AccountRef)) continue;
+    setDepositLine(l, args, true);
+    touched.push(l.Id ?? "");
+  }
+  if (touched.length === 0) {
+    throw new Error("Couldn't find the posted line. It may have been changed in QuickBooks.");
+  }
+  await qboUpdate("Deposit", d as unknown as Record<string, unknown>);
+  return touched;
 }

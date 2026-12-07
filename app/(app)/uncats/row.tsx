@@ -4,6 +4,13 @@ import { useState, useTransition } from "react";
 import type { UncatTxn, Option } from "@/lib/qbo/uncats";
 import { Combobox } from "@/components/combobox";
 import { postCategorization } from "./actions";
+import {
+  CategoryPicker,
+  bankChoices,
+  fmtDate,
+  resolveTarget,
+  transferLabel,
+} from "./category-picker";
 
 export function UncatRow({
   txn,
@@ -16,18 +23,12 @@ export function UncatRow({
   classOptions: Option[];
   transferOptions: Option[];
 }) {
-  // "Transfer" is one choice in the category list. Picking it reveals a
-  // second picker with Kindred's other bank / card accounts (never the
-  // account the transaction is already in).
-  const bankOptions = transferOptions.filter((t) => t.name !== txn.bankAccount);
-  const options: Option[] =
-    bankOptions.length > 0 ? [{ id: TRANSFER, name: "Transfer" }, ...accounts] : accounts;
+  const bankOptions = bankChoices(transferOptions, txn.bankAccount);
   const [accountId, setAccountId] = useState(txn.suggestionAccountId ?? "");
-  const [classId, setClassId] = useState("");
   const [bankId, setBankId] = useState("");
-  const isTransfer = accountId === TRANSFER;
+  const [classId, setClassId] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [posted, setPosted] = useState(false);
+  const [posted, setPosted] = useState<{ label: string; isTransfer: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
 
   const money = (txn.txnType === "Deposit" ? "+" : "") +
@@ -36,13 +37,12 @@ export function UncatRow({
 
   function post() {
     setError(null);
-    const account = isTransfer
-      ? bankOptions.find((b) => b.id === bankId)
-      : accounts.find((a) => a.id === accountId);
-    if (!account) {
-      setError(isTransfer ? "Pick the account for the transfer." : "Pick a category first.");
+    const target = resolveTarget(accountId, bankId, accounts, bankOptions);
+    if (!target.account) {
+      setError(target.error ?? "Pick a category first.");
       return;
     }
+    const account = target.account;
     const cls = classOptions.find((c) => c.id === classId);
     startTransition(async () => {
       const result = await postCategorization({
@@ -55,10 +55,15 @@ export function UncatRow({
         payee: txn.payee,
         amount: txn.amount,
         date: txn.date,
-        isTransfer,
+        bankAccount: txn.bankAccount,
+        isTransfer: target.isTransfer,
       });
       if (result.error) setError(result.error);
-      else setPosted(true);
+      else
+        setPosted({
+          label: target.isTransfer ? transferLabel(txn.txnType, account.name) : account.name,
+          isTransfer: target.isTransfer,
+        });
     });
   }
 
@@ -71,10 +76,8 @@ export function UncatRow({
         </td>
         <td style={{ textAlign: "right" }}>{money}</td>
         <td colSpan={showClass ? 2 : 1}>
-          {isTransfer
-            ? `Transfer ${txn.txnType === "Deposit" ? "from" : "to"} ${bankOptions.find((b) => b.id === bankId)?.name ?? ""}`
-            : accounts.find((a) => a.id === accountId)?.name}
-          {isTransfer && txn.pairHint && (
+          {posted.label}
+          {posted.isTransfer && txn.pairHint && (
             <>
               <br />
               <span className="fine" style={{ color: "var(--danger)" }}>
@@ -121,24 +124,15 @@ export function UncatRow({
       </td>
       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{money}</td>
       <td>
-        <Combobox
-          options={options}
-          value={accountId}
-          onChange={setAccountId}
-          placeholder="Search categories"
-          ariaLabel="Category"
+        <CategoryPicker
+          txnType={txn.txnType}
+          accounts={accounts}
+          bankOptions={bankOptions}
+          accountId={accountId}
+          setAccountId={setAccountId}
+          bankId={bankId}
+          setBankId={setBankId}
         />
-        {isTransfer && (
-          <div style={{ marginTop: 6 }}>
-            <Combobox
-              options={bankOptions}
-              value={bankId}
-              onChange={setBankId}
-              placeholder={txn.txnType === "Deposit" ? "Transfer from account" : "Transfer to account"}
-              ariaLabel="Transfer account"
-            />
-          </div>
-        )}
       </td>
       {showClass && (
         <td>
@@ -169,14 +163,7 @@ export function UncatRow({
   );
 }
 
-const TRANSFER = "__transfer";
-
 function pairLabel(p: NonNullable<UncatTxn["pairHint"]>) {
   const kind = p.txnType === "Deposit" ? "deposit into" : "withdrawal from";
   return `${kind} ${p.bankAccount} on ${fmtDate(p.date)}`;
-}
-
-function fmtDate(iso: string) {
-  const [y, m, d] = iso.split("-");
-  return `${Number(m)}/${Number(d)}/${y.slice(2)}`;
 }

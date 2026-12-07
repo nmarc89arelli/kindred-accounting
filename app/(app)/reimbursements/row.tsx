@@ -18,6 +18,8 @@ export type Reimbursement = {
   check_number: string | null;
   category_name: string | null;
   class_name: string | null;
+  bank_account_name?: string | null;
+  qbo_purchase_id?: string | null;
 };
 
 export function ReimbursementRow({
