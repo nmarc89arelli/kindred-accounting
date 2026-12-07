@@ -16,21 +16,16 @@ export function UncatRow({
   classOptions: Option[];
   transferOptions: Option[];
 }) {
-  // Transfers go to one of Kindred's other bank / card accounts, never the
-  // account the transaction is already in.
-  const transferIds = new Set<string>();
-  const options: Option[] = [...accounts];
-  for (const t of transferOptions) {
-    if (t.name === txn.bankAccount) continue;
-    transferIds.add(t.id);
-    options.push({
-      id: t.id,
-      name: `Transfer ${txn.txnType === "Deposit" ? "from" : "to"} ${t.name}`,
-    });
-  }
-
+  // "Transfer" is one choice in the category list. Picking it reveals a
+  // second picker with Kindred's other bank / card accounts (never the
+  // account the transaction is already in).
+  const bankOptions = transferOptions.filter((t) => t.name !== txn.bankAccount);
+  const options: Option[] =
+    bankOptions.length > 0 ? [{ id: TRANSFER, name: "Transfer" }, ...accounts] : accounts;
   const [accountId, setAccountId] = useState(txn.suggestionAccountId ?? "");
   const [classId, setClassId] = useState("");
+  const [bankId, setBankId] = useState("");
+  const isTransfer = accountId === TRANSFER;
   const [error, setError] = useState<string | null>(null);
   const [posted, setPosted] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -41,9 +36,11 @@ export function UncatRow({
 
   function post() {
     setError(null);
-    const account = options.find((a) => a.id === accountId);
+    const account = isTransfer
+      ? bankOptions.find((b) => b.id === bankId)
+      : accounts.find((a) => a.id === accountId);
     if (!account) {
-      setError("Pick a category first.");
+      setError(isTransfer ? "Pick the account for the transfer." : "Pick a category first.");
       return;
     }
     const cls = classOptions.find((c) => c.id === classId);
@@ -58,7 +55,7 @@ export function UncatRow({
         payee: txn.payee,
         amount: txn.amount,
         date: txn.date,
-        isTransfer: transferIds.has(account.id),
+        isTransfer,
       });
       if (result.error) setError(result.error);
       else setPosted(true);
@@ -74,8 +71,10 @@ export function UncatRow({
         </td>
         <td style={{ textAlign: "right" }}>{money}</td>
         <td colSpan={showClass ? 2 : 1}>
-          {options.find((a) => a.id === accountId)?.name}
-          {transferIds.has(accountId) && txn.pairHint && (
+          {isTransfer
+            ? `Transfer ${txn.txnType === "Deposit" ? "from" : "to"} ${bankOptions.find((b) => b.id === bankId)?.name ?? ""}`
+            : accounts.find((a) => a.id === accountId)?.name}
+          {isTransfer && txn.pairHint && (
             <>
               <br />
               <span className="fine" style={{ color: "var(--danger)" }}>
@@ -129,6 +128,17 @@ export function UncatRow({
           placeholder="Search categories"
           ariaLabel="Category"
         />
+        {isTransfer && (
+          <div style={{ marginTop: 6 }}>
+            <Combobox
+              options={bankOptions}
+              value={bankId}
+              onChange={setBankId}
+              placeholder={txn.txnType === "Deposit" ? "Transfer from account" : "Transfer to account"}
+              ariaLabel="Transfer account"
+            />
+          </div>
+        )}
       </td>
       {showClass && (
         <td>
@@ -158,6 +168,8 @@ export function UncatRow({
     </tr>
   );
 }
+
+const TRANSFER = "__transfer";
 
 function pairLabel(p: NonNullable<UncatTxn["pairHint"]>) {
   const kind = p.txnType === "Deposit" ? "deposit into" : "withdrawal from";
