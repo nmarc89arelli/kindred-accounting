@@ -147,20 +147,22 @@ export function ReimbursementRow({
             </option>
           ))}
         </select>
-        <select
-          value={classId}
-          onChange={(e) => setClassId(e.target.value)}
-          aria-label="Class"
-          style={{ maxWidth: 200, marginBottom: 4, display: "block" }}
-          disabled={!canConfirm}
-        >
-          <option value="">No class</option>
-          {classOptions.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        {classOptions.length > 0 && (
+          <select
+            value={classId}
+            onChange={(e) => setClassId(e.target.value)}
+            aria-label="Class"
+            style={{ maxWidth: 200, marginBottom: 4, display: "block" }}
+            disabled={!canConfirm}
+          >
+            <option value="">No class</option>
+            {classOptions.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={bankId}
           onChange={(e) => setBankId(e.target.value)}

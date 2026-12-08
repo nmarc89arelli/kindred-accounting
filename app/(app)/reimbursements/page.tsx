@@ -80,7 +80,7 @@ export default async function ReimbursementsPage() {
                 <th>Submitted</th>
                 <th>Request</th>
                 <th style={{ textAlign: "right" }}>Amount</th>
-                <th>Category / Class / Account</th>
+                <th>{classOpts.length > 0 ? "Category / Class / Account" : "Category / Account"}</th>
                 <th>Check #</th>
                 <th></th>
               </tr>
