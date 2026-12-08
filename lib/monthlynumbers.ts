@@ -43,7 +43,9 @@ export type MonthlyTotals = {
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Normalize hard: lowercase, letters and digits only, so "403B" matches
+// "403(b)" and "SIS/ Brotherhood" matches "SIS / Brotherhood".
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 function priorPeriod(period: string): string {
   const [y, m] = period.split("-").map(Number);
@@ -51,23 +53,51 @@ function priorPeriod(period: string): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
-type FlatAccount = { label: string; amount: number; children: string[] };
+// ---- P&L account tree ------------------------------------------------------
 
-// Flatten the P&L expense tree into label → {amount, descendant labels}.
-function flatten(lines: MoneyLine[], into: Map<string, FlatAccount>): string[] {
-  const keys: string[] = [];
-  for (const l of lines) {
-    const key = norm(l.label);
-    const children = l.lines ? flatten(l.lines, into) : [];
-    // First occurrence wins; duplicate account names across sections are rare
-    // and surface in the unmatched list if the wrong one is claimed.
-    if (!into.has(key)) {
-      into.set(key, { label: l.label, amount: l.amount, children });
-    }
-    keys.push(key, ...children);
-  }
-  return keys;
+type PlNode = {
+  label: string;
+  key: string;
+  amount: number;
+  parent: PlNode | null;
+  children: PlNode[];
+};
+
+function buildNodes(lines: MoneyLine[], parent: PlNode | null, all: PlNode[]): PlNode[] {
+  return lines.map((l) => {
+    const node: PlNode = {
+      label: l.label,
+      key: norm(l.label),
+      amount: l.amount,
+      parent,
+      children: [],
+    };
+    all.push(node);
+    node.children = l.lines ? buildNodes(l.lines, node, all) : [];
+    return node;
+  });
 }
+
+function isDescendantOf(n: PlNode, ancestor: PlNode): boolean {
+  for (let p = n.parent; p; p = p.parent) if (p === ancestor) return true;
+  return false;
+}
+
+// Exact name match first; otherwise a containment match, but only when it is
+// unambiguous (exactly one candidate), so "Salaries" can find "Salaries &
+// Wages" without ever guessing between two options.
+function findNode(all: PlNode[], key: string, taken: Set<PlNode>): PlNode | null {
+  if (!key) return null;
+  const free = all.filter((n) => !taken.has(n));
+  const exact = free.filter((n) => n.key === key);
+  if (exact.length > 0) return exact[0];
+  const fuzzy = free.filter(
+    (n) => n.key.length >= 3 && key.length >= 3 && (n.key.includes(key) || key.includes(n.key))
+  );
+  return fuzzy.length === 1 ? fuzzy[0] : null;
+}
+
+// ---- Giving ----------------------------------------------------------------
 
 // Gross tithes + offerings + charity giving (before fees) for a month,
 // from that month's stored giving report.
@@ -130,12 +160,35 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
   // P&L actuals for the report month.
   const { fetchBoardTotals } = await import("@/lib/qbo/boardnumbers");
   const pl = await fetchBoardTotals(period);
-  const accounts = new Map<string, FlatAccount>();
-  flatten(pl.expenseSections, accounts);
+  const all: PlNode[] = [];
+  const roots = buildNodes(pl.expenseSections, null, all);
 
-  const claimed = new Set<string>();
+  // Pass 1: match every budget line to an account node. A parent and its
+  // sub-accounts can all be separate budget lines; claiming is resolved in
+  // pass 2, so match order doesn't matter here.
+  const matches = new Map<string, PlNode>(); // budget line id → node
+  const taken = new Set<PlNode>();
+  for (const b of budget) {
+    const node = findNode(all, norm(b.qbo_account ?? b.label), taken);
+    if (node) {
+      matches.set(b.id, node);
+      taken.add(node);
+    }
+  }
+  const matchedNodes = new Set(matches.values());
+
+  // Pass 2: a matched node's actual is its total minus any separately matched
+  // sub-accounts, so "Team Development" and its sub-line "Volunteer
+  // Appreciation" each get their own number and nothing is counted twice.
+  const nodeActual = (node: PlNode): number => {
+    let amt = node.amount;
+    for (const m of matchedNodes) {
+      if (m !== node && isDescendantOf(m, node)) amt = r2(amt - m.amount);
+    }
+    return amt;
+  };
+
   const sections: MonthlySection[] = [];
-
   for (const b of budget) {
     let section = sections.find((s) => s.label === b.section);
     if (!section) {
@@ -143,31 +196,16 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
       sections.push(section);
     }
 
+    const node = matches.get(b.id);
     let actual: number | null;
     let computed: "levy" | "outreach" | undefined;
     let qbActual: number | undefined;
     if (b.computed) {
       actual = b.computed === "levy" ? levy : outreach;
       computed = b.computed;
-      // Claim the matching QBO account (if named) and keep its posted amount
-      // as a cross-check against the calculated percentage.
-      const key = norm(b.qbo_account ?? b.label);
-      const hit = accounts.get(key);
-      if (hit && !claimed.has(key)) {
-        qbActual = hit.amount;
-        claimed.add(key);
-        for (const c of hit.children) claimed.add(c);
-      }
+      if (node) qbActual = nodeActual(node);
     } else {
-      const key = norm(b.qbo_account ?? b.label);
-      const hit = accounts.get(key);
-      if (hit && !claimed.has(key)) {
-        actual = hit.amount;
-        claimed.add(key);
-        for (const c of hit.children) claimed.add(c);
-      } else {
-        actual = null;
-      }
+      actual = node ? nodeActual(node) : null;
     }
 
     section.lines.push({ label: b.label, budget: b.amount, actual, computed, qbActual });
@@ -183,27 +221,26 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
     { budget: 0, actual: 0 }
   );
 
-  // Expense accounts in QuickBooks that nothing on the sheet claimed.
-  // Walk the tree top-down: a claimed node covers its whole subtree, and an
-  // unclaimed node is reported once, without also reporting its children.
+  // Expense accounts in QuickBooks that nothing on the sheet claimed. A
+  // matched node covers its whole subtree (its remainder actual includes the
+  // unmatched children); an unmatched node with matched descendants is walked
+  // into so only the leftover pieces are reported.
   const unmatched: { label: string; amount: number }[] = [];
-  const hasClaimedDescendant = (l: MoneyLine): boolean =>
-    l.lines?.some((c) => claimed.has(norm(c.label)) || hasClaimedDescendant(c)) ??
-    false;
-  const walk = (lines: MoneyLine[]) => {
-    for (const l of lines) {
-      if (claimed.has(norm(l.label))) continue;
-      if (hasClaimedDescendant(l)) {
-        // Part of this group is on the sheet; report only the leftover pieces.
-        walk(l.lines ?? []);
-      } else if (l.amount !== 0) {
-        unmatched.push({ label: l.label, amount: l.amount });
-      } else if (l.lines) {
-        walk(l.lines);
+  const hasMatchedDescendant = (n: PlNode): boolean =>
+    n.children.some((c) => matchedNodes.has(c) || hasMatchedDescendant(c));
+  const walk = (nodes: PlNode[]) => {
+    for (const n of nodes) {
+      if (matchedNodes.has(n)) continue;
+      if (hasMatchedDescendant(n)) {
+        walk(n.children);
+      } else if (n.amount !== 0) {
+        unmatched.push({ label: n.label, amount: n.amount });
+      } else {
+        walk(n.children);
       }
     }
   };
-  walk(pl.expenseSections);
+  walk(roots);
   const unmatchedTotal = r2(unmatched.reduce((s, u) => s + u.amount, 0));
 
   return {
