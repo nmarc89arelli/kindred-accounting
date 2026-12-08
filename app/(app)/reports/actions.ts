@@ -206,6 +206,74 @@ export async function generateBoardNumbers(
   return { shareUrl };
 }
 
+export async function generateMonthlyNumbers(
+  formData: FormData
+): Promise<{ error?: string; shareUrl?: string }> {
+  const session = await requireStaff();
+
+  const month = String(formData.get("month") ?? "");
+  if (!/^\d{4}-\d{2}$/.test(month)) return { error: "Pick the report month." };
+  const period = `${month}-01`;
+
+  const { computeMonthlyNumbers } = await import("@/lib/monthlynumbers");
+  let totals;
+  try {
+    totals = await computeMonthlyNumbers(period);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+
+  const admin = createAdminClient();
+  const { data: existing } = await admin
+    .from("reports")
+    .select("id")
+    .eq("type", "monthly_numbers")
+    .eq("period", period)
+    .maybeSingle();
+
+  let shareUrl: string | undefined;
+  if (existing) {
+    const { error } = await admin
+      .from("reports")
+      .update({
+        totals,
+        generated_by: session.email,
+        generated_at: new Date().toISOString(),
+        title: `Monthly Numbers · ${monthLabel(period)}`,
+      })
+      .eq("id", existing.id);
+    if (error) return { error: error.message };
+  } else {
+    const { token, hash } = newShareToken();
+    const { data, error } = await admin
+      .from("reports")
+      .insert({
+        type: "monthly_numbers",
+        period,
+        title: `Monthly Numbers · ${monthLabel(period)}`,
+        totals,
+        tx_count: 0,
+        token_hash: hash,
+        generated_by: session.email,
+      })
+      .select("id")
+      .single();
+    if (error) return { error: error.message };
+    shareUrl = `${process.env.NEXT_PUBLIC_APP_URL}/share/${data.id}?t=${token}`;
+  }
+
+  await audit(session.email, existing ? "report.regenerate" : "report.generate", {
+    type: "monthly_numbers",
+    period,
+    surplus: totals.surplus,
+    unmatched: totals.unmatched.length,
+  });
+
+  revalidatePath("/reports");
+  revalidatePath("/");
+  return { shareUrl };
+}
+
 export async function rotateShareLink(
   reportId: string
 ): Promise<{ error?: string; shareUrl?: string }> {

@@ -24,7 +24,7 @@ export default async function HomePage() {
   const prevPeriod = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-01`;
 
   const supabase = await createClient();
-  const [{ data: prevReport }, { data: prevBoard }, { count: pendingReimb }, status] =
+  const [{ data: prevReport }, { data: prevBoard }, { data: prevMonthly }, { count: pendingReimb }, status] =
     await Promise.all([
       supabase
         .from("reports")
@@ -36,6 +36,12 @@ export default async function HomePage() {
         .from("reports")
         .select("id")
         .eq("type", "board_numbers")
+        .eq("period", prevPeriod)
+        .maybeSingle(),
+      supabase
+        .from("reports")
+        .select("id")
+        .eq("type", "monthly_numbers")
         .eq("period", prevPeriod)
         .maybeSingle(),
       supabase
@@ -147,6 +153,21 @@ export default async function HomePage() {
           </p>
           {prevBoard ? (
             <Link className="btn ghost" href={`/reports/${prevBoard.id}`}>View</Link>
+          ) : (
+            <Link className="btn" href="/reports">Generate</Link>
+          )}
+        </div>
+
+        <div className={`card${prevMonthly ? " done" : ""}`}>
+          <div className="lbl">{monthLabel(prevPeriod)} monthly numbers</div>
+          <div className="big">{prevMonthly ? "Done" : "Due"}</div>
+          <p className="fine">
+            {prevMonthly
+              ? "Budget vs actual generated."
+              : "The month has closed. Generate the budget vs actual sheet."}
+          </p>
+          {prevMonthly ? (
+            <Link className="btn ghost" href={`/reports/${prevMonthly.id}`}>View</Link>
           ) : (
             <Link className="btn" href="/reports">Generate</Link>
           )}

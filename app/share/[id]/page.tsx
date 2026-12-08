@@ -5,7 +5,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { tokenMatches } from "@/lib/share";
 import { BoardReport } from "@/components/board-report";
 import { BoardNumbers } from "@/components/board-numbers";
+import { MonthlyNumbers } from "@/components/monthly-numbers";
 import type { BoardTotals } from "@/lib/qbo/boardnumbers";
+import type { MonthlyTotals } from "@/lib/monthlynumbers";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +53,16 @@ export default async function SharePage({
   );
 
   let body;
-  if (report.type === "board_numbers") {
+  if (report.type === "monthly_numbers") {
+    body = (
+      <MonthlyNumbers
+        period={report.period}
+        totals={report.totals as unknown as MonthlyTotals}
+        generatedAt={report.generated_at}
+        showFlags={false}
+      />
+    );
+  } else if (report.type === "board_numbers") {
     const admin = createAdminClient();
     const { data: prior } = await admin
       .from("reports")
@@ -91,7 +102,7 @@ export default async function SharePage({
             className="btn"
             href={`/share/${report.id}/download?t=${encodeURIComponent(t ?? "")}`}
           >
-            Download Excel{report.type === "board_numbers" ? "" : " (overview)"}
+            Download Excel{report.type === "giving" ? " (overview)" : ""}
           </a>
         </p>
       </section>

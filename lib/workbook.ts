@@ -2,6 +2,7 @@ import "server-only";
 import ExcelJS from "exceljs";
 import type { GivingRow, GivingTotals } from "@/lib/tithely";
 import type { BoardTotals, MoneyLine } from "@/lib/qbo/boardnumbers";
+import type { MonthlyTotals } from "@/lib/monthlynumbers";
 
 // Excel formula injection guard: a cell value starting with = + - @ gets a
 // leading apostrophe so donor names and bank descriptors can never execute.
@@ -353,6 +354,126 @@ export async function buildBoardNumbersWorkbook(
   head("Account balances (as of generation)");
   for (const b of totals.balances) {
     line(b.source === "manual" ? `${b.label} (reported)` : b.label, b.amount);
+  }
+
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export async function buildMonthlyNumbersWorkbook(
+  period: string,
+  totals: MonthlyTotals,
+  includeFlags: boolean
+): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Monthly Numbers");
+  [42, 16, 16].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+
+  ws.getCell("A1").value = "Kindred Church · Monthly Numbers";
+  ws.getCell("A1").font = { name: "Roboto", size: 16, bold: true, color: { argb: GREEN } };
+  ws.getCell("A2").value = `${monthName(period)} · Budget vs actual · KIND calculated on ${monthName(totals.kindBase.period)} giving of $${totals.kindBase.net.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+  ws.getCell("A2").font = { name: "Roboto", size: 11, bold: true };
+
+  let r = 4;
+  const header = () => {
+    ws.getCell(`A${r}`).value = "";
+    ws.getCell(`B${r}`).value = "Budget";
+    ws.getCell(`C${r}`).value = "Actual";
+    ["A", "B", "C"].forEach((c) => {
+      ws.getCell(`${c}${r}`).font = { name: "Roboto", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+      ws.getCell(`${c}${r}`).fill = fill(GREEN);
+    });
+    r += 1;
+  };
+  const totalRow = (label: string, budget: number | null, actual: number) => {
+    ws.getCell(`A${r}`).value = label;
+    if (budget !== null) {
+      ws.getCell(`B${r}`).value = budget;
+      ws.getCell(`B${r}`).numFmt = MONEY;
+    }
+    ws.getCell(`C${r}`).value = actual;
+    ws.getCell(`C${r}`).numFmt = MONEY;
+    ["A", "B", "C"].forEach((c) => {
+      ws.getCell(`${c}${r}`).font = { name: "Roboto", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+      ws.getCell(`${c}${r}`).fill = fill(GREEN);
+    });
+    r += 1;
+  };
+
+  header();
+  for (const s of totals.sections) {
+    ws.getCell(`A${r}`).value = safe(s.label);
+    ws.getCell(`A${r}`).font = { name: "Roboto", size: 11, bold: true };
+    r += 1;
+    for (const l of s.lines) {
+      let label = l.label;
+      if (includeFlags && l.actual === null) label += "  (no QuickBooks match)";
+      if (
+        includeFlags &&
+        l.qbActual !== undefined &&
+        l.actual !== null &&
+        Math.abs(l.qbActual - l.actual) > 0.01
+      ) {
+        label += `  (QuickBooks shows $${l.qbActual.toLocaleString("en-US", { minimumFractionDigits: 2 })})`;
+      }
+      ws.getCell(`A${r}`).value = safe(label);
+      ws.getCell(`A${r}`).alignment = { indent: 1 };
+      ws.getCell(`B${r}`).value = l.budget;
+      ws.getCell(`B${r}`).numFmt = MONEY;
+      if (l.actual !== null) {
+        ws.getCell(`C${r}`).value = l.actual;
+        ws.getCell(`C${r}`).numFmt = MONEY;
+      } else {
+        ws.getCell(`C${r}`).value = "—";
+        ws.getCell(`C${r}`).alignment = { horizontal: "right" };
+      }
+      r += 1;
+    }
+    ws.getCell(`A${r}`).value = "Subtotal";
+    ws.getCell(`B${r}`).value = s.subtotal.budget;
+    ws.getCell(`B${r}`).numFmt = MONEY;
+    ws.getCell(`C${r}`).value = s.subtotal.actual;
+    ws.getCell(`C${r}`).numFmt = MONEY;
+    ["A", "B", "C"].forEach((c) => {
+      ws.getCell(`${c}${r}`).font = { name: "Roboto", size: 11, bold: true };
+      ws.getCell(`${c}${r}`).fill = fill(SOFT);
+    });
+    r += 2;
+  }
+
+  totalRow("Total expenses", totals.totals.budget, totals.totals.actual);
+  r += 1;
+  ws.getCell(`A${r}`).value = safe(totals.income.label);
+  ws.getCell(`A${r}`).font = { name: "Roboto", size: 11, bold: true };
+  ws.getCell(`C${r}`).value = totals.income.actual;
+  ws.getCell(`C${r}`).numFmt = MONEY;
+  ws.getCell(`C${r}`).font = { name: "Roboto", size: 11, bold: true };
+  r += 1;
+  const surplusLabel = totals.surplus >= 0 ? "Surplus" : "Deficit";
+  ws.getCell(`A${r}`).value = surplusLabel;
+  ws.getCell(`C${r}`).value = totals.surplus;
+  ws.getCell(`C${r}`).numFmt = MONEY;
+  ["A", "B", "C"].forEach((c) => {
+    ws.getCell(`${c}${r}`).font = {
+      name: "Roboto",
+      size: 11,
+      bold: true,
+      color: { argb: totals.surplus >= 0 ? "FFFFFFFF" : "FFFFFFFF" },
+    };
+    ws.getCell(`${c}${r}`).fill = fill(totals.surplus >= 0 ? GREEN : RED);
+  });
+  r += 2;
+
+  if (includeFlags && totals.unmatched.length > 0) {
+    ws.getCell(`A${r}`).value = `Not matched to a budget line ($${totals.unmatchedTotal.toLocaleString("en-US", { minimumFractionDigits: 2 })})`;
+    ws.getCell(`A${r}`).font = { name: "Roboto", size: 11, bold: true, color: { argb: RED } };
+    r += 1;
+    for (const u of totals.unmatched) {
+      ws.getCell(`A${r}`).value = safe(u.label);
+      ws.getCell(`A${r}`).alignment = { indent: 1 };
+      ws.getCell(`C${r}`).value = u.amount;
+      ws.getCell(`C${r}`).numFmt = MONEY;
+      r += 1;
+    }
   }
 
   return Buffer.from(await wb.xlsx.writeBuffer());

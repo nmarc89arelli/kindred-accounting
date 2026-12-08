@@ -4,7 +4,7 @@ import type { GivingTotals } from "@/lib/tithely";
 
 export type Report = {
   id: string;
-  type: "giving" | "board_numbers";
+  type: "giving" | "board_numbers" | "monthly_numbers";
   period: string;
   title: string;
   totals: GivingTotals;

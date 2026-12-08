@@ -7,7 +7,9 @@ import type { BoardTotals } from "@/lib/qbo/boardnumbers";
 import { qboStatus } from "@/lib/qbo/auth";
 import { UploadForm } from "./upload-form";
 import { BoardForm } from "./board-form";
+import { MonthlyForm } from "./monthly-form";
 import { LinkControls } from "./link-controls";
+import type { MonthlyTotals } from "@/lib/monthlynumbers";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +51,17 @@ export default async function ReportsPage() {
             <p className="notice">QuickBooks isn&apos;t connected (Settings).</p>
           )}
           <h2 className="rpt-h" style={{ marginTop: 34 }}>
+            Monthly numbers · budget vs actual{" "}
+            <Link href="/reports/budget" style={{ fontFamily: "var(--body)", fontSize: 13, fontWeight: 600, textTransform: "none", letterSpacing: 0, marginLeft: 8 }}>
+              Edit budget
+            </Link>
+          </h2>
+          {qboConnected ? (
+            <MonthlyForm />
+          ) : (
+            <p className="notice">QuickBooks isn&apos;t connected (Settings).</p>
+          )}
+          <h2 className="rpt-h" style={{ marginTop: 34 }}>
             Giving report · from Tithe.ly
           </h2>
           <UploadForm />
@@ -79,7 +92,9 @@ export default async function ReportsPage() {
             <tbody>
               {reports.map((r) => {
                 const isBoard = r.type === "board_numbers";
+                const isMonthly = r.type === "monthly_numbers";
                 const bt = isBoard ? (r.totals as unknown as BoardTotals) : null;
+                const mt = isMonthly ? (r.totals as unknown as MonthlyTotals) : null;
                 return (
                 <tr key={r.id}>
                   <td>
@@ -88,7 +103,9 @@ export default async function ReportsPage() {
                     <span className="fine">
                       {isBoard
                         ? "QuickBooks P&L"
-                        : `${r.tx_count} transactions`}{" "}
+                        : isMonthly
+                          ? "Budget vs actual"
+                          : `${r.tx_count} transactions`}{" "}
                       · generated{" "}
                       {new Date(r.generated_at).toLocaleDateString("en-US", {
                         month: "short",
@@ -99,16 +116,20 @@ export default async function ReportsPage() {
                     </span>
                   </td>
                   <td style={{ textAlign: "right" }}>
-                    {isBoard ? `${money(bt!.totals.net)} net` : money(r.totals.grand.amount)}
+                    {isBoard
+                      ? `${money(bt!.totals.net)} net`
+                      : isMonthly
+                        ? `${money(mt!.surplus)} ${mt!.surplus >= 0 ? "surplus" : "deficit"}`
+                        : money(r.totals.grand.amount)}
                   </td>
                   <td style={{ textAlign: "right" }}>
-                    {isBoard ? "—" : money(r.totals.grand.net)}
+                    {isBoard || isMonthly ? "—" : money(r.totals.grand.net)}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <Link className="btn ghost" href={`/reports/${r.id}`}>
                       Board view
                     </Link>{" "}
-                    {staff && !isBoard && (
+                    {staff && !isBoard && !isMonthly && (
                       <a className="btn ghost" href={`/api/reports/${r.id}/workbook`}>
                         Excel (full)
                       </a>

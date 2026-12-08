@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
 import { fetchReportById, monthLabel } from "@/lib/reports";
 import { tokenMatches } from "@/lib/share";
-import { buildBoardWorkbook, buildBoardNumbersWorkbook } from "@/lib/workbook";
+import {
+  buildBoardWorkbook,
+  buildBoardNumbersWorkbook,
+  buildMonthlyNumbersWorkbook,
+} from "@/lib/workbook";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { BoardTotals } from "@/lib/qbo/boardnumbers";
+import type { MonthlyTotals } from "@/lib/monthlynumbers";
 
 function priorPeriod(period: string): string {
   const [y, m] = period.split("-").map(Number);
@@ -25,7 +30,14 @@ export async function GET(
 
   let buf: Buffer;
   let name: string;
-  if (report.type === "board_numbers") {
+  if (report.type === "monthly_numbers") {
+    buf = await buildMonthlyNumbersWorkbook(
+      report.period,
+      report.totals as unknown as MonthlyTotals,
+      false
+    );
+    name = `Kindred_Monthly_Numbers_${monthLabel(report.period).replace(" ", "_")}.xlsx`;
+  } else if (report.type === "board_numbers") {
     const admin = createAdminClient();
     const { data: prior } = await admin
       .from("reports")

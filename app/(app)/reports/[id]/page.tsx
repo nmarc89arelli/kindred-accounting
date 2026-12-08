@@ -3,6 +3,8 @@ import { getSession } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import { BoardReport } from "@/components/board-report";
 import { BoardNumbers } from "@/components/board-numbers";
+import { MonthlyNumbers } from "@/components/monthly-numbers";
+import type { MonthlyTotals } from "@/lib/monthlynumbers";
 import { SaveToDriveButton } from "./save-to-drive-button";
 import type { Report } from "@/lib/reports";
 import type { BoardTotals } from "@/lib/qbo/boardnumbers";
@@ -35,6 +37,24 @@ export default async function ReportDetailPage({
     Report,
     "id" | "type" | "period" | "totals" | "tx_count" | "generated_at"
   >;
+
+  if (report.type === "monthly_numbers") {
+    return (
+      <section className="panel">
+        <MonthlyNumbers
+          period={report.period}
+          totals={report.totals as unknown as MonthlyTotals}
+          generatedAt={report.generated_at}
+          showFlags={session.role === "admin" || session.role === "exec"}
+        />
+        <p style={{ marginTop: 18 }}>
+          <a className="btn" href={`/api/reports/${report.id}/overview`}>
+            Download Excel
+          </a>
+        </p>
+      </section>
+    );
+  }
 
   if (report.type === "board_numbers") {
     const { data: prior } = await supabase
