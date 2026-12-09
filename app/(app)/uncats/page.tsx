@@ -123,6 +123,7 @@ export default async function UncatsPage() {
                   <th style={{ textAlign: "right" }}>Amount</th>
                   <th>Category</th>
                   {classOpts.length > 0 && <th>Class</th>}
+                  <th>Categorized by</th>
                   <th></th>
                 </tr>
               </thead>

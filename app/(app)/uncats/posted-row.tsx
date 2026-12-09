@@ -42,6 +42,7 @@ export function PostedRow({
   const [classId, setClassId] = useState(initialClass);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [by, setBy] = useState({ email: post.postedBy, at: post.postedAt });
   const [pending, startTransition] = useTransition();
 
   const showClass = classOptions.length > 0;
@@ -50,6 +51,13 @@ export function PostedRow({
   const label = current.isTransfer
     ? transferLabel(current.txnType, current.accountName)
     : current.accountName;
+
+  const byName = by.email.split("@")[0];
+  const byWhen = new Date(by.at).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "America/New_York",
+  });
 
   function save() {
     setError(null);
@@ -81,6 +89,7 @@ export function PostedRow({
         setError(result.error);
         return;
       }
+      if (result.by) setBy({ email: result.by, at: new Date().toISOString() });
       setCurrent({
         ...current,
         accountId: account.id,
@@ -139,6 +148,11 @@ export function PostedRow({
           {showClass && <td>{current.className ?? ""}</td>}
         </>
       )}
+      <td title={`${by.email} · ${new Date(by.at).toLocaleString("en-US", { timeZone: "America/New_York" })}`}>
+        <span style={{ textTransform: "capitalize" }}>{byName}</span>
+        <br />
+        <span className="fine">{byWhen}</span>
+      </td>
       <td style={{ whiteSpace: "nowrap" }}>
         {editing ? (
           <>

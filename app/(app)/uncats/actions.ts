@@ -79,7 +79,7 @@ export async function editCategorization(
     prevAccountId?: string;
     prevAccountName?: string;
   }
-): Promise<{ error?: string }> {
+): Promise<{ error?: string; by?: string }> {
   const session = await requireStaff();
   if (!session) return { error: "Not authorized" };
   if (!input.accountId || !input.accountName) return { error: "Pick a category first." };
@@ -96,5 +96,5 @@ export async function editCategorization(
     previous_account: input.prevAccountName ?? null,
   });
   revalidatePath("/uncats");
-  return {};
+  return { by: session.email };
 }
