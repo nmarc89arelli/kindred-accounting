@@ -1,18 +1,44 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { parsePayroll, postPayroll, type PayrollPreview } from "./actions";
+import {
+  parsePayroll,
+  postPayroll,
+  recordPayrollWithoutPosting,
+  type PayrollPreview,
+} from "./actions";
 import { money } from "@/lib/reports-shared";
 
 export function PayrollClient() {
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<PayrollPreview | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
+  const [recorded, setRecorded] = useState<string | null>(null);
+  const [existingRef, setExistingRef] = useState("");
+  const [showRecord, setShowRecord] = useState(false);
   const [pending, startTransition] = useTransition();
+
+  function onRecord() {
+    if (!preview) return;
+    setError(null);
+    const payDate = preview.parse.payDate;
+    startTransition(async () => {
+      const r = await recordPayrollWithoutPosting(JSON.stringify(preview), existingRef);
+      if (r.error) setError(r.error);
+      else {
+        setRecorded(payDate);
+        setPreview(null);
+        setExistingRef("");
+        setShowRecord(false);
+      }
+    });
+  }
 
   function onUpload(formData: FormData) {
     setError(null);
     setPosted(null);
+    setRecorded(null);
+    setShowRecord(false);
     setPreview(null);
     startTransition(async () => {
       const r = await parsePayroll(formData);
@@ -49,6 +75,12 @@ export function PayrollClient() {
           Journal entry #{posted} posted to QuickBooks. The payroll drafts in
           the bank feed will show up in Uncats; categorize them to the payroll
           liability accounts and they&apos;ll net to zero.
+        </p>
+      )}
+      {recorded !== null && (
+        <p className="notice" style={{ marginTop: 10 }}>
+          Pay date {recorded} saved to Posted runs. Nothing was sent to
+          QuickBooks, and posting this pay date again is now blocked.
         </p>
       )}
 
@@ -118,9 +150,52 @@ export function PayrollClient() {
             </table>
           </div>
 
-          <button className="btn" onClick={onPost} disabled={pending || preview.alreadyPosted}>
-            {pending ? "Posting…" : "Post to QuickBooks"}
-          </button>
+          <div className="formrow" style={{ alignItems: "center", gap: 10 }}>
+            <button className="btn" onClick={onPost} disabled={pending || preview.alreadyPosted}>
+              {pending && !showRecord ? "Posting…" : "Post to QuickBooks"}
+            </button>
+            {!preview.alreadyPosted && !showRecord && (
+              <button
+                className="btn ghost"
+                type="button"
+                onClick={() => setShowRecord(true)}
+                disabled={pending}
+              >
+                Already in QuickBooks
+              </button>
+            )}
+          </div>
+
+          {showRecord && !preview.alreadyPosted && (
+            <div style={{ marginTop: 14 }}>
+              <p className="fine" style={{ marginBottom: 8 }}>
+                Use this when the journal entry for this pay date was already
+                entered in QuickBooks some other way. The run is saved to
+                Posted runs and nothing is sent to QuickBooks.
+              </p>
+              <div className="formrow" style={{ alignItems: "center", gap: 10 }}>
+                <input
+                  type="text"
+                  value={existingRef}
+                  onChange={(e) => setExistingRef(e.target.value)}
+                  placeholder="QuickBooks journal # (optional)"
+                  aria-label="Existing QuickBooks journal number"
+                  maxLength={40}
+                />
+                <button className="btn" type="button" onClick={onRecord} disabled={pending}>
+                  {pending ? "Saving…" : "Record without posting"}
+                </button>
+                <button
+                  className="btn ghost"
+                  type="button"
+                  onClick={() => setShowRecord(false)}
+                  disabled={pending}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -117,6 +117,70 @@ export async function postPayroll(
   }
 }
 
+// For a run that is already in QuickBooks (entered by hand or by the old
+// bookkeeper): save it to Posted runs without creating a journal entry, so
+// the duplicate guard covers it and posting again stays blocked.
+export async function recordPayrollWithoutPosting(
+  previewJson: string,
+  existingJournalRef: string
+): Promise<{ error?: string }> {
+  const session = await requireStaff();
+
+  let preview: PayrollPreview;
+  try {
+    preview = JSON.parse(previewJson);
+  } catch {
+    return { error: "Bad preview payload. Upload the PDF again." };
+  }
+  const { parse } = preview;
+  if (!parse?.payDate || !parse.checks?.length) {
+    return { error: "Bad preview payload. Upload the PDF again." };
+  }
+
+  const ref = existingJournalRef.trim();
+  if (ref && !/^[A-Za-z0-9-]{1,40}$/.test(ref)) {
+    return { error: "The QuickBooks journal number can only have letters, digits and dashes." };
+  }
+
+  const admin = createAdminClient();
+  const { data: dup } = await admin
+    .from("payroll_runs")
+    .select("id")
+    .eq("pay_date", parse.payDate)
+    .maybeSingle();
+  if (dup) {
+    return { error: `Pay date ${parse.payDate} is already in Posted runs.` };
+  }
+
+  try {
+    const { buildJournalLines, fetchPayrollMapping } = await import("@/lib/payroll");
+    const mapping = await fetchPayrollMapping();
+    const lines = buildJournalLines(parse, mapping);
+
+    const period = `${parse.payDate.slice(0, 7)}-01`;
+    const { error } = await admin.from("payroll_runs").insert({
+      pay_date: parse.payDate,
+      period,
+      totals: { parse, lines, recordedOnly: true },
+      qbo_journal_id: ref || null,
+      created_by: session.email,
+    });
+    if (error) return { error: error.message };
+
+    await audit(session.email, "payroll.record_only", {
+      pay_date: parse.payDate,
+      existing_journal: ref || null,
+      employer_cost: parse.totals.employerCost,
+      checks: parse.checks.length,
+    });
+
+    revalidatePath("/payroll");
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export async function savePayrollMapping(
   mapping: PayrollMapping
 ): Promise<{ error?: string }> {

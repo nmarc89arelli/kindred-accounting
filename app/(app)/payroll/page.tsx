@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 type Run = {
   id: string;
   pay_date: string;
-  totals: { parse: PayrollParse };
+  totals: { parse: PayrollParse; recordedOnly?: boolean };
   qbo_journal_id: string | null;
   created_by: string;
   created_at: string;
@@ -87,7 +87,15 @@ export default async function PayrollPage() {
                   <td style={{ textAlign: "right" }}>
                     {money(r.totals.parse.totals.netPay)}
                   </td>
-                  <td>{r.qbo_journal_id ? `#${r.qbo_journal_id}` : "—"}</td>
+                  <td>
+                    {r.qbo_journal_id ? `#${r.qbo_journal_id}` : "—"}
+                    {r.totals.recordedOnly && (
+                      <>
+                        <br />
+                        <span className="fine">Entered in QuickBooks directly</span>
+                      </>
+                    )}
+                  </td>
                   <td className="fine">{r.created_by}</td>
                 </tr>
               ))}
