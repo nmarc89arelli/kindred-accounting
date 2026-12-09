@@ -117,7 +117,11 @@ function Row({
           style={{ width: 220 }}
         />
         {line.computed && (
-          <span className="fine"> calculated ({line.computed === "levy" ? "3%" : "7%"} of prior-month giving)</span>
+          <span className="fine">
+            {line.computed === "payroll_gross"
+              ? " calculated (gross pay from the month's payroll)"
+              : ` calculated (${line.computed === "levy" ? "3%" : "7%"} of prior-month giving)`}
+          </span>
         )}
       </td>
       <td style={{ textAlign: "right" }}>

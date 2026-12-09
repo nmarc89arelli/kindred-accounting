@@ -11,7 +11,7 @@ export type BudgetLine = {
   label: string;
   amount: number;
   qbo_account: string | null;
-  computed: "levy" | "outreach" | null;
+  computed: "levy" | "outreach" | "payroll_gross" | null;
   sort: number;
 };
 
@@ -19,7 +19,7 @@ export type MonthlyLine = {
   label: string;
   budget: number;
   actual: number | null; // null = no QuickBooks match found
-  computed?: "levy" | "outreach";
+  computed?: "levy" | "outreach" | "payroll_gross";
   // For computed lines: what QuickBooks actually shows posted for that
   // account this month, so a wrong transfer is visible.
   qbActual?: number;
@@ -97,6 +97,29 @@ function findNode(all: PlNode[], key: string, taken: Set<PlNode>): PlNode | null
   return fuzzy.length === 1 ? fuzzy[0] : null;
 }
 
+// ---- Payroll ---------------------------------------------------------------
+
+// Gross pay (regular + housing, before any withholding) across every payroll
+// run recorded for the month on the Payroll page, posted or recorded-only.
+// Salaried checks are salary / 12, so this is the sheet's "salaries divided
+// by 12 plus the hourly gross" without hard-coding anyone's salary.
+async function payrollGross(period: string): Promise<number | null> {
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("payroll_runs")
+    .select("totals")
+    .eq("period", period);
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) return null;
+  return r2(
+    data.reduce((sum, row) => {
+      const t = (row.totals as { parse: { totals: { regular: number; housing: number } } }).parse
+        .totals;
+      return sum + t.regular + t.housing;
+    }, 0)
+  );
+}
+
 // ---- Giving ----------------------------------------------------------------
 
 // Gross tithes + offerings + charity giving (before fees) for a month,
@@ -134,6 +157,16 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
     givingGross(period),
     givingGross(prior),
   ]);
+
+  let grossPay: number | null = null;
+  if (budget.some((b) => b.computed === "payroll_gross")) {
+    grossPay = await payrollGross(period);
+    if (grossPay === null) {
+      throw new Error(
+        `No payroll is recorded for this month yet, and Salaries comes from it. Upload the payroll PDF on the Payroll page and post it (or record it, if it's already in QuickBooks) first.`
+      );
+    }
+  }
 
   if (budget.length === 0) {
     throw new Error(
@@ -198,9 +231,15 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
 
     const node = matches.get(b.id);
     let actual: number | null;
-    let computed: "levy" | "outreach" | undefined;
+    let computed: "levy" | "outreach" | "payroll_gross" | undefined;
     let qbActual: number | undefined;
-    if (b.computed) {
+    if (b.computed === "payroll_gross") {
+      // Still claims its QuickBooks account (so it isn't listed as "not on
+      // the sheet"), but no cross-check: QuickBooks also carries employer
+      // taxes there, which the sheet's salary number leaves out.
+      actual = grossPay;
+      computed = b.computed;
+    } else if (b.computed) {
       actual = b.computed === "levy" ? levy : outreach;
       computed = b.computed;
       if (node) qbActual = nodeActual(node);
