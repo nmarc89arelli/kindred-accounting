@@ -140,6 +140,7 @@ function Row({
           value={qbo}
           onChange={(e) => setQbo(e.target.value)}
           placeholder="Same as line name"
+          title="One QuickBooks account, or several separated by commas"
           aria-label="QuickBooks account override"
           style={{ width: 220 }}
         />

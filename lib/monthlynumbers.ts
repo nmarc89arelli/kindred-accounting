@@ -199,16 +199,26 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
   // Pass 1: match every budget line to an account node. A parent and its
   // sub-accounts can all be separate budget lines; claiming is resolved in
   // pass 2, so match order doesn't matter here.
-  const matches = new Map<string, PlNode>(); // budget line id → node
+  // The override can list several accounts separated by commas (e.g.
+  // "Utilities, Internet"); the line's actual is their sum. An account with
+  // no activity this month just isn't on the P&L and adds nothing.
+  const matches = new Map<string, PlNode[]>(); // budget line id → nodes
   const taken = new Set<PlNode>();
   for (const b of budget) {
-    const node = findNode(all, norm(b.qbo_account ?? b.label), taken);
-    if (node) {
-      matches.set(b.id, node);
-      taken.add(node);
+    const names = b.qbo_account
+      ? b.qbo_account.split(",").map((n) => n.trim()).filter(Boolean)
+      : [b.label];
+    const nodes: PlNode[] = [];
+    for (const name of names) {
+      const node = findNode(all, norm(name), taken);
+      if (node) {
+        nodes.push(node);
+        taken.add(node);
+      }
     }
+    if (nodes.length > 0) matches.set(b.id, nodes);
   }
-  const matchedNodes = new Set(matches.values());
+  const matchedNodes = new Set([...matches.values()].flat());
 
   // Pass 2: a matched node's actual is its total minus any separately matched
   // sub-accounts, so "Team Development" and its sub-line "Volunteer
@@ -229,7 +239,10 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
       sections.push(section);
     }
 
-    const node = matches.get(b.id);
+    const nodes = matches.get(b.id);
+    const linkedActual = nodes
+      ? r2(nodes.reduce((sum, n) => sum + nodeActual(n), 0))
+      : undefined;
     let actual: number | null;
     let computed: "levy" | "outreach" | "payroll_gross" | undefined;
     let qbActual: number | undefined;
@@ -242,9 +255,9 @@ export async function computeMonthlyNumbers(period: string): Promise<MonthlyTota
     } else if (b.computed) {
       actual = b.computed === "levy" ? levy : outreach;
       computed = b.computed;
-      if (node) qbActual = nodeActual(node);
+      qbActual = linkedActual;
     } else {
-      actual = node ? nodeActual(node) : null;
+      actual = linkedActual ?? null;
     }
 
     section.lines.push({ label: b.label, budget: b.amount, actual, computed, qbActual });
