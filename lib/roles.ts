@@ -34,6 +34,7 @@ export const TABS: { href: string; label: string; roles: AppRole[] }[] = [
   { href: "/", label: "Home", roles: ["admin", "exec"] },
   { href: "/uncats", label: "Uncats", roles: ["admin", "exec"] },
   { href: "/reimbursements", label: "Reimbursements", roles: ["admin", "exec"] },
+  { href: "/payroll", label: "Payroll", roles: ["admin", "exec"] },
   { href: "/reports", label: "Reports", roles: ["admin", "exec", "board"] },
   { href: "/users", label: "Users", roles: ["admin"] },
   { href: "/ask", label: "Ask", roles: ["admin", "exec"] },

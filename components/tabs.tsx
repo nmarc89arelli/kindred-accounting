@@ -9,6 +9,13 @@ const ICONS: Record<string, React.ReactNode> = {
   ),
   "/uncats": <path d="M4 6h16M4 12h16M4 18h10" />,
   "/reimbursements": <path d="M5 13l4 4L19 7" />,
+  "/payroll": (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <circle cx="12" cy="12" r="2.5" />
+      <path d="M6.5 9.5h.01M17.5 14.5h.01" />
+    </>
+  ),
   "/reports": <path d="M4 20V9m6 11V4m6 16v-7" />,
   "/users": (
     <>
