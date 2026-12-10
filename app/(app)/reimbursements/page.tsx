@@ -52,7 +52,10 @@ export default async function ReimbursementsPage() {
       <p className="sub">
         Expense submissions from the intranet form. Write the physical check,
         then confirm it here with the check number: the app records the check
-        in QuickBooks so the bank feed auto-matches when it clears.
+        in QuickBooks so the bank feed auto-matches when it clears. Paying
+        several receipts from one person with a single check? Give them all
+        the same check number and they&apos;re recorded as one check with a
+        line per receipt.
       </p>
 
       {!status.connected && pending.length > 0 && (

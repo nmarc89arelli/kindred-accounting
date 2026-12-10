@@ -42,6 +42,7 @@ export function ReimbursementRow({
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<"open" | "done" | "voided">("open");
   const [voiding, setVoiding] = useState(false);
+  const [combinedTotal, setCombinedTotal] = useState<number | null>(null);
   const [pending, startTransition] = useTransition();
 
   const money = Number(row.amount).toLocaleString("en-US", {
@@ -74,7 +75,10 @@ export function ReimbursementRow({
         className: cls?.name,
       });
       if (result.error) setError(result.error);
-      else setState("done");
+      else {
+        setCombinedTotal(result.combinedTotal ?? null);
+        setState("done");
+      }
     });
   }
 
@@ -102,7 +106,14 @@ export function ReimbursementRow({
         </td>
         <td>
           {state === "done" ? (
-            <span className="pill ok">Check written · in QBO</span>
+            combinedTotal !== null ? (
+              <span className="pill ok">
+                Added to check {checkNo} ·{" "}
+                {combinedTotal.toLocaleString("en-US", { style: "currency", currency: "USD" })} total
+              </span>
+            ) : (
+              <span className="pill ok">Check written · in QBO</span>
+            )
           ) : (
             <span className="pill off">Voided</span>
           )}

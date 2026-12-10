@@ -3,7 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/roles";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createReimbursementCheck, updateReimbursementCheck } from "@/lib/qbo/checks";
+import {
+  appendReimbursementLine,
+  createReimbursementCheck,
+  updateReimbursementCheck,
+} from "@/lib/qbo/checks";
 import { QboDisconnectedError } from "@/lib/qbo/auth";
 import { QboApiError } from "@/lib/qbo/api";
 import { audit } from "@/lib/audit";
@@ -25,7 +29,7 @@ export async function confirmReimbursement(input: {
   categoryName: string;
   classId?: string;
   className?: string;
-}): Promise<{ error?: string }> {
+}): Promise<{ error?: string; combinedTotal?: number }> {
   const session = await requireStaff();
 
   const checkNumber = input.checkNumber.trim();
@@ -46,6 +50,88 @@ export async function confirmReimbursement(input: {
     return { error: "This one has already been confirmed." };
   }
 
+  // Same check number on the same bank account already recorded? Then this
+  // receipt was paid with that same physical check: add it as another line
+  // so QuickBooks holds one check for the full amount the bank will show.
+  const { data: sameNumber } = await admin
+    .from("reimbursements")
+    .select("source_id, name, email, confirmed_at, qbo_purchase_id")
+    .eq("status", "check_written")
+    .eq("check_number", checkNumber)
+    .eq("bank_account_name", input.bankAccountName)
+    .not("qbo_purchase_id", "is", null)
+    .order("confirmed_at", { ascending: true });
+  const existing = sameNumber?.[0];
+  if (existing) {
+    if (existing.email.toLowerCase() !== row.email.toLowerCase()) {
+      return {
+        error: `Check ${checkNumber} on ${input.bankAccountName} was already recorded for ${existing.name}. Double-check the number.`,
+      };
+    }
+    const ageDays = (Date.now() - new Date(existing.confirmed_at).getTime()) / 86_400_000;
+    if (ageDays > 14) {
+      return {
+        error: `Check ${checkNumber} was already recorded for ${existing.name} more than two weeks ago and may have cleared. Use a new check number, or add this receipt to that check in QuickBooks.`,
+      };
+    }
+
+    let total: number;
+    try {
+      total = await appendReimbursementLine({
+        qboId: existing.qbo_purchase_id,
+        existingSourceId: existing.source_id,
+        sourceId: row.source_id,
+        amount: Number(row.amount),
+        payeeName: row.name,
+        memo: row.description,
+        categoryId: input.categoryId,
+        categoryName: input.categoryName,
+        classId: input.classId,
+        className: input.className,
+      });
+    } catch (e) {
+      if (e instanceof QboDisconnectedError) return { error: e.message };
+      if (e instanceof QboApiError) {
+        return { error: `QuickBooks rejected adding this to check ${checkNumber} (${e.status}).` };
+      }
+      return { error: (e as Error).message };
+    }
+
+    const { error: updateError } = await admin
+      .from("reimbursements")
+      .update({
+        status: "check_written",
+        check_number: checkNumber,
+        category_name: input.categoryName,
+        class_name: input.className ?? null,
+        bank_account_name: input.bankAccountName,
+        qbo_purchase_id: existing.qbo_purchase_id,
+        confirmed_by: session.email,
+        confirmed_at: new Date().toISOString(),
+      })
+      .eq("id", input.id);
+    if (updateError) {
+      return {
+        error: `Added to check ${checkNumber} in QuickBooks (id ${existing.qbo_purchase_id}) but the app couldn't update its own record: ${updateError.message}. Refresh before retrying.`,
+      };
+    }
+
+    await audit(session.email, "reimbursement.check_combined", {
+      source_id: row.source_id,
+      payee: row.name,
+      amount: row.amount,
+      check_number: checkNumber,
+      check_total: total,
+      category: input.categoryName,
+      class: input.className ?? null,
+      qbo_purchase_id: existing.qbo_purchase_id,
+    });
+
+    revalidatePath("/reimbursements");
+    revalidatePath("/");
+    return { combinedTotal: total };
+  }
+
   const today = new Date(
     new Date().toLocaleString("en-US", { timeZone: "America/New_York" })
   );
@@ -54,6 +140,7 @@ export async function confirmReimbursement(input: {
   let qboId: string;
   try {
     qboId = await createReimbursementCheck({
+      sourceId: row.source_id,
       bankAccountId: input.bankAccountId,
       bankAccountName: input.bankAccountName,
       checkNumber,
@@ -164,6 +251,7 @@ export async function editReimbursement(input: {
   try {
     await updateReimbursementCheck({
       qboId: row.qbo_purchase_id,
+      sourceId: row.source_id,
       bankAccountId: input.bankAccountId,
       bankAccountName: input.bankAccountName,
       checkNumber,
@@ -189,6 +277,15 @@ export async function editReimbursement(input: {
       bank_account_name: input.bankAccountName,
     })
     .eq("id", input.id);
+  // On a combined check the number and bank account belong to the whole
+  // check, so keep the other receipts on it in step.
+  if (!updateError) {
+    await admin
+      .from("reimbursements")
+      .update({ check_number: checkNumber, bank_account_name: input.bankAccountName })
+      .eq("qbo_purchase_id", row.qbo_purchase_id)
+      .neq("id", input.id);
+  }
   if (updateError) {
     return {
       error: `QuickBooks was updated, but the app couldn't save the change to its own record: ${updateError.message}.`,
