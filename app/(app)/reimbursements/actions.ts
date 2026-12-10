@@ -92,7 +92,7 @@ export async function confirmReimbursement(input: {
     } catch (e) {
       if (e instanceof QboDisconnectedError) return { error: e.message };
       if (e instanceof QboApiError) {
-        return { error: `QuickBooks rejected adding this to check ${checkNumber} (${e.status}).` };
+        return { error: `QuickBooks rejected adding this to check ${checkNumber} (${e.status}): ${e.message}` };
       }
       return { error: (e as Error).message };
     }
@@ -156,7 +156,7 @@ export async function confirmReimbursement(input: {
   } catch (e) {
     if (e instanceof QboDisconnectedError) return { error: e.message };
     if (e instanceof QboApiError) {
-      return { error: `QuickBooks rejected the check (${e.status}).` };
+      return { error: `QuickBooks rejected the check (${e.status}): ${e.message}` };
     }
     return { error: (e as Error).message };
   }
@@ -263,7 +263,7 @@ export async function editReimbursement(input: {
   } catch (e) {
     if (e instanceof QboDisconnectedError) return { error: e.message };
     if (e instanceof QboApiError) {
-      return { error: `QuickBooks rejected the edit (${e.status}). Refresh and retry.` };
+      return { error: `QuickBooks rejected the edit (${e.status}): ${e.message}` };
     }
     return { error: (e as Error).message };
   }

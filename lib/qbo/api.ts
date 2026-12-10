@@ -66,8 +66,19 @@ async function qboFetch(path: string, init?: RequestInit): Promise<unknown> {
   if (!res!.ok) {
     const body = await res!.text();
     await logQboError({ path, status: res!.status, intuitTid, body });
+    // Keep QuickBooks' own explanation (Fault.Error[].Message / Detail) so
+    // the person confirming sees why it was rejected.
+    let reason = "";
+    try {
+      const fault = (JSON.parse(body) as {
+        Fault?: { Error?: { Message?: string; Detail?: string; code?: string }[] };
+      }).Fault?.Error?.[0];
+      if (fault) reason = [fault.Message, fault.Detail].filter(Boolean).join(": ");
+    } catch {
+      // Non-JSON body; the status alone will have to do.
+    }
     throw new QboApiError(
-      `QuickBooks request failed (${res!.status})`,
+      reason || `QuickBooks request failed (${res!.status})`,
       res!.status,
       intuitTid
     );
