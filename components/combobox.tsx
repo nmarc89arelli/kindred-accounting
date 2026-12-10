@@ -4,6 +4,25 @@ import { useEffect, useRef, useState } from "react";
 
 export type ComboOption = { id: string; name: string };
 
+// Every typed word has to appear somewhere in the name, in any order, so
+// "vol" finds "Ministry & Operations:Volunteer Appreciation" and
+// "appr vol" finds it too. Names where a word starts with what was typed
+// sort ahead of mid-word hits; otherwise the original order is kept.
+export function filterOptions<T extends ComboOption>(options: T[], query: string): T[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return options;
+  const scored: { o: T; score: number; i: number }[] = [];
+  options.forEach((o, i) => {
+    const name = o.name.toLowerCase();
+    if (!terms.every((t) => name.includes(t))) return;
+    const words = name.split(/[^a-z0-9]+/).filter(Boolean);
+    const score = terms.filter((t) => words.some((w) => w.startsWith(t))).length;
+    scored.push({ o, score, i });
+  });
+  scored.sort((a, b) => b.score - a.score || a.i - b.i);
+  return scored.map((s) => s.o);
+}
+
 export function Combobox({
   options,
   value,
@@ -11,6 +30,7 @@ export function Combobox({
   placeholder,
   ariaLabel,
   allowNone,
+  disabled,
 }: {
   options: ComboOption[];
   value: string;
@@ -18,6 +38,7 @@ export function Combobox({
   placeholder: string;
   ariaLabel: string;
   allowNone?: boolean;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -27,14 +48,11 @@ export function Combobox({
   const popRef = useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.id === value) ?? null;
-  const q = query.trim().toLowerCase();
-  const filtered = q
-    ? options.filter((o) => o.name.toLowerCase().includes(q))
-    : options;
+  const filtered = filterOptions(options, query);
 
   function openPop() {
     const el = inputRef.current;
-    if (!el) return;
+    if (!el || disabled) return;
     const r = el.getBoundingClientRect();
     const up = r.bottom + 272 > window.innerHeight && r.top > 280;
     setPos({
@@ -113,6 +131,7 @@ export function Combobox({
         placeholder={selected ? selected.name : placeholder}
         className={selected && !open ? "cbx-filled" : ""}
         value={open ? query : selected?.name ?? ""}
+        disabled={disabled}
         onFocus={openPop}
         onClick={() => !open && openPop()}
         onChange={(e) => {

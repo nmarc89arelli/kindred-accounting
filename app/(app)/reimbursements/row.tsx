@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import type { Option } from "@/lib/qbo/uncats";
+import { Combobox } from "@/components/combobox";
 import { confirmReimbursement, voidReimbursement } from "./actions";
 
 export type Reimbursement = {
@@ -144,20 +145,16 @@ export function ReimbursementRow({
       </td>
       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{money}</td>
       <td>
-        <select
-          value={accountId}
-          onChange={(e) => setAccountId(e.target.value)}
-          aria-label="Category"
-          style={{ maxWidth: 200, marginBottom: 4, display: "block" }}
-          disabled={!canConfirm}
-        >
-          <option value="">Category…</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        <div style={{ marginBottom: 4 }}>
+          <Combobox
+            options={accounts}
+            value={accountId}
+            onChange={setAccountId}
+            placeholder="Search categories"
+            ariaLabel="Category"
+            disabled={!canConfirm}
+          />
+        </div>
         {classOptions.length > 0 && (
           <select
             value={classId}

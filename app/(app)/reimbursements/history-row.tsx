@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import type { Option } from "@/lib/qbo/uncats";
+import { Combobox } from "@/components/combobox";
 import type { Reimbursement } from "./row";
 import { editReimbursement } from "./actions";
 
@@ -87,19 +88,15 @@ export function HistoryRow({
         </span>
         {editing && (
           <div style={{ marginTop: 8 }}>
-            <select
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              aria-label="Category"
-              style={{ maxWidth: 240, marginBottom: 4, display: "block" }}
-            >
-              <option value="">Category…</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+            <div style={{ marginBottom: 4 }}>
+              <Combobox
+                options={accounts}
+                value={accountId}
+                onChange={setAccountId}
+                placeholder="Search categories"
+                ariaLabel="Category"
+              />
+            </div>
             {classOptions.length > 0 && (
               <select
                 value={classId}
