@@ -9,16 +9,20 @@ type Account = {
   AccountType?: string;
 };
 
+// Reimbursement checks are only written from these two checking accounts,
+// listed in this order so Club Checking is the default.
+const CHECK_ACCOUNTS = ["(2411)", "(4135)"];
+
 export async function bankAccounts(): Promise<Option[]> {
   const accounts = await qboQuery<Account>(
     `select Id, Name, FullyQualifiedName from Account where AccountType = 'Bank' and Active = true orderby FullyQualifiedName`
   );
-  return accounts.map((a) => ({ id: a.Id, name: a.FullyQualifiedName }));
+  return CHECK_ACCOUNTS.flatMap((suffix) => {
+    const a = accounts.find((x) => x.FullyQualifiedName.includes(suffix));
+    return a ? [{ id: a.Id, name: a.FullyQualifiedName }] : [];
+  });
 }
 
-// Records a handwritten reimbursement check in QBO as a Purchase with
-// PaymentType Check and the physical check number in DocNumber, so the bank
-// feed auto-matches when the check clears.
 // Each line carries a tag with the intranet submission id, so a combined
 // check (several receipts paid with one physical check) can find the line
 // that belongs to a given reimbursement.
