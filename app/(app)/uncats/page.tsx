@@ -11,7 +11,7 @@ import {
   type UncatTxn,
 } from "@/lib/qbo/uncats";
 import { recentPosts, type PostedUncat } from "@/lib/uncat-history";
-import { UncatRow } from "./row";
+import { UncatList } from "./uncat-list";
 import { PostedRow } from "./posted-row";
 
 export const dynamic = "force-dynamic";
@@ -79,31 +79,13 @@ export default async function UncatsPage() {
           Income yet (QuickBooks → Transactions → Rules).
         </p>
       ) : (
-        <div className="tscroll">
-          <table className="zebra">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Transaction</th>
-                <th style={{ textAlign: "right" }}>Amount</th>
-                <th>Category</th>
-                {classOpts.length > 0 && <th>Class</th>}
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <UncatRow
-                  key={`${r.txnType}-${r.id}`}
-                  txn={r}
-                  accounts={r.txnType === "Purchase" ? expenseOpts : depositOpts}
-                  classOptions={classOpts}
-                  transferOptions={transferOpts}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <UncatList
+          rows={rows}
+          expenseOpts={expenseOpts}
+          depositOpts={depositOpts}
+          classOpts={classOpts}
+          transferOpts={transferOpts}
+        />
       )}
       {!loadError && posted.length > 0 && (
         <>
