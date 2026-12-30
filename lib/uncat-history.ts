@@ -62,5 +62,10 @@ export async function recentPosts(days = 45): Promise<PostedUncat[]> {
       postedBy: row.actor_email as string,
     });
   }
+  // Newest transaction first (dates are QBO's YYYY-MM-DD, so they sort as
+  // text); same-day rows fall back to most recently posted.
+  out.sort(
+    (a, b) => b.date.localeCompare(a.date) || b.postedAt.localeCompare(a.postedAt),
+  );
   return out;
 }
